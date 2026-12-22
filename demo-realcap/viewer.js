@@ -57,6 +57,9 @@ let force = true,
 
 const english = {
   views: 'View modes',
+  quality: 'Switch headset video quality',
+  fullQuality: 'Full',
+  lowQuality: 'Lite',
   follow: 'Follow hands',
   fixed: 'Fixed view',
   all: 'Overview',
@@ -72,7 +75,7 @@ const english = {
   left: 'Left hand',
   right: 'Right hand',
   chapters: 'Highlights',
-  note: 'Pale meshes show estimated poses. Wide-angle tracking uses the original fisheye views.',
+  note: 'Pale meshes indicate estimated poses.',
   retry: 'Retry',
   start: 'Load video',
   seek: 'Frame',
@@ -88,7 +91,7 @@ const english = {
     'Stereo depth and camera tracking place the hands in the room. This replay combines model predictions with manual corrections. During occlusion, pale meshes show estimates based on surrounding frames and scene cues.',
   keys: 'Drag to orbit and pinch or scroll to zoom. Press Space to play or pause, use ← and → to step one frame, and press R to reset the view.',
   frames: 'frames',
-  loading: 'Loading capture…',
+  loading: 'Loading 3D view…',
   buffer: 'Loading frames…',
   failed: 'Could not load the capture. Check your connection and try again.',
   support: 'Open this replay in a browser with WebGL 2, hardware acceleration and H.264 playback enabled.',
@@ -99,11 +102,14 @@ const english = {
     'Lift the tripod',
     'Reach behind the monitor',
     'Twist the bottle cap',
-    'Keep a hand on the mouse',
+    'Turn away from the mouse',
   ],
 };
 const chinese = {
   views: '观察视角',
+  quality: '切换头环画质 · 原画 / 流畅',
+  fullQuality: '原画',
+  lowQuality: '流畅',
   follow: '跟随双手',
   fixed: '固定机位',
   all: '全景',
@@ -119,7 +125,7 @@ const chinese = {
   left: '左手',
   right: '右手',
   chapters: '关键片段',
-  note: '浅色网格表示估计姿态。广角补充使用原始鱼眼画面中的可见信息。',
+  note: '浅色网格表示估计姿态。',
   retry: '重试',
   start: '加载视频',
   seek: '帧序号',
@@ -135,7 +141,7 @@ const chinese = {
     '双目深度与相机定位提供空间坐标。手部融合模型预测与人工校正，遮挡或出画时结合前后帧和场景线索估计姿态。浅色网格表示估计结果，不能当作真值。',
   keys: '拖动旋转，双指或滚轮缩放。空格播放或暂停，左右方向键逐帧查看，按 R 复位视角。',
   frames: '帧',
-  loading: '正在加载实拍数据…',
+  loading: '正在加载三维视图…',
   buffer: '正在加载片段…',
   failed: '回放加载失败，请检查网络后重试。',
   support: '请使用支持 WebGL 2 和 H.264 的浏览器，并开启硬件加速。',
@@ -143,14 +149,13 @@ const chinese = {
   pins: ['', '', '广角补充', '时序估计', '遮挡估计'],
   moments: ['拉开抽屉', '举起三脚架', '伸手到显示器后方', '近距离拧瓶盖', '转头时右手留在鼠标上'],
 };
-let lang = navigator.language.startsWith('zh') ? chinese : english;
+let lang = english;
 let message = 'loading';
 function language() {
   const zh = lang === chinese;
   document.documentElement.lang = zh ? 'zh-CN' : 'en';
-  $('#language').textContent = zh ? 'EN' : '中';
-  $('#language').lang = zh ? 'en' : 'zh-CN';
-  $('#language').setAttribute('aria-label', zh ? 'English' : '中文');
+  $('#zh').setAttribute('aria-pressed', String(zh));
+  $('#en').setAttribute('aria-pressed', String(!zh));
   $$('[data-i]').forEach((el) => (el.textContent = lang[el.dataset.i]));
   $$('[data-label]').forEach((el) => el.setAttribute('aria-label', (el.title = lang[el.dataset.label])));
   $$('.moment span').forEach((b, i) => (b.textContent = lang.moments[i]));
@@ -158,6 +163,7 @@ function language() {
   eyeColors = [lang.left, lang.right];
   stateText = lang.states;
   if (ready) {
+    $('#quality span').textContent = compact ? lang.lowQuality : lang.fullQuality;
     labels(frame);
     resize();
   }
@@ -171,56 +177,126 @@ function fail(e) {
   video.pause();
   $('#start').hidden = true;
   message = e.message === 'support' || video.error?.code === 4 ? 'support' : 'failed';
-  loading.className = '';
+  loading.className = 'error';
   loading.hidden = false;
   $('#meter').hidden = true;
   $('#msg').textContent = lang[message];
   $('#retry').hidden = false;
 }
 $('#retry').onclick = () => location.reload();
-$('#language').onclick = () => {
-  lang = lang === english ? chinese : english;
+$('#zh').onclick = () => {
+  lang = chinese;
+  language();
+};
+$('#en').onclick = () => {
+  lang = english;
   language();
 };
 language();
 const nFrames = 2778,
-  chunkSize = 180,
+  chunkSize = 60,
   chunkCount = Math.ceil(nFrames / chunkSize);
 const chunks = new Map(),
   loaded = new Set();
-async function unpack(name) {
+const network = navigator.connection;
+const requested = new URLSearchParams(location.search).get('quality');
+let compact =
+  requested === 'compact' ||
+  (requested !== 'source' && (network?.saveData || network?.downlink < 6 || network?.effectiveType === '3g'));
+let softStart = true;
+const initial = new Image();
+initial.src = 'assets/initial.webp';
+const cacheKey = 'dc-ego-realcap-c244576-s2';
+async function openCache() {
+  try {
+    return await window.caches?.open(cacheKey);
+  } catch {
+    return null;
+  }
+}
+const storage = openCache();
+async function unpack(name, priority = 'auto') {
+  const url = 'capture/stream/' + name + '.bin';
+  const store = name === 'start' ? null : await storage;
   for (let attempt = 0; ; attempt++) {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 30000 + attempt * 15000);
     try {
-      const res = await fetch('capture/' + name + '.bin', { cache: attempt ? 'reload' : 'default' });
+      const hit = attempt || name === 'start' ? null : await store?.match(url).catch(() => null);
+      const res =
+        hit || (await fetch(url, { priority, cache: attempt ? 'reload' : 'default', signal: abort.signal }));
       if (!res.ok) throw Error(name + ' ' + res.status);
-      return new Uint8Array(
-        await new Response(res.body.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer(),
+      const buf = await res.arrayBuffer();
+      const data = new Uint8Array(
+        await new Response(
+          new Blob([buf]).stream().pipeThrough(new DecompressionStream('deflate')),
+        ).arrayBuffer(),
       );
+      if (store && !hit && name !== 'start') store.put(url, new Response(buf)).catch(() => {});
+      return data;
     } catch (err) {
       if (attempt >= 2) throw err;
-      await new Promise((done) => setTimeout(done, 500 * (attempt + 1)));
+      await new Promise((r) => setTimeout(r, 320 * (attempt + 1)));
+    } finally {
+      clearTimeout(timer);
     }
   }
 }
-// Each segment starts with two absolute meshes, then stores per-axis frame differences.
-function chunk(s) {
+// Transposed deltas keep the original fixed-point camera precision and the
+// exact bit patterns of the two float32 wrist positions.
+function bootstrap(b) {
+  const cols = 28,
+    bytes = cols * 4,
+    total = nFrames * bytes;
+  const raw = new Uint8Array(total);
+  for (let j = 0; j < bytes; j++) for (let i = 0; i < nFrames; i++) raw[i * bytes + j] = b[j * nFrames + i];
+  const a = new Int32Array(raw.buffer),
+    joints = new Float32Array(raw.buffer);
+  for (let i = cols; i < a.length; i++) a[i] += a[i - cols];
+  const faces = new Uint16Array(b.buffer, total, 4614);
+  track = { t: [], pose: [], aim: [], dist: [], yaw: [], j: [], alpha: [], state: [], faces };
+  for (let i = 0; i < a.length; i += cols) {
+    const v = (k) => a[i + k] / 1000000;
+    track.t.push(a[i]);
+    track.pose.push(Array.from({ length: 12 }, (_, k) => v(k + 1)));
+    track.aim.push([v(13), v(14), v(15)]);
+    track.dist.push(v(16));
+    track.yaw.push(v(17));
+    track.alpha.push([v(18), v(19)]);
+    track.state.push([a[i + 20], a[i + 21]]);
+    track.j.push([
+      [joints[i + 22], joints[i + 23], joints[i + 24]],
+      [joints[i + 25], joints[i + 26], joints[i + 27]],
+    ]);
+  }
+  let from = total + faces.byteLength;
+  poses.set(new Int16Array(b.buffer, from, 4668));
+  from += 9336;
+  decodeDepth(b.subarray(from, from + 27648), 0);
+  cloud = b.slice(from + 27648);
+  if (cloud.length !== 110000 || track.t[2777] !== 92567102) throw Error('Invalid startup data');
+}
+function decodeDepth(dep, start) {
+  for (let i = 0; i < dep.length; i += 192) for (let k = 1; k < 192; k++) dep[i + k] += dep[i + k - 1];
+  depth.set(dep, start * 192 * 144);
+}
+function chunk(s, priority = 'auto') {
   if (chunks.has(s)) return chunks.get(s);
-  const work = unpack('take-' + String(s).padStart(2, '0'))
+  const work = unpack('take-' + String(s).padStart(2, '0'), priority)
     .then((b) => {
       const start = s * chunkSize,
         n = Math.min(chunkSize, nFrames - start),
         count = n * 1556;
-      if (b.length !== n * (9336 + 192 * 144)) throw Error('Invalid segment ' + s);
+      if (b.length !== n * (9336 + 27648)) throw Error('Invalid segment ' + s);
       for (let c = 0; c < 3; c++)
         for (let j = 0; j < count; j++) {
           const q = j + c * count,
             idx = start * 4668 + j * 3 + c;
           poses[idx] = (b[q] | (b[q + 3 * count] << 8)) + (j >= 1556 ? poses[idx - 4668] : 0);
         }
-      const dep = b.subarray(count * 6);
-      for (let i = 0; i < dep.length; i += 192) for (let k = 1; k < 192; k++) dep[i + k] += dep[i + k - 1];
-      depth.set(dep, start * 192 * 144);
+      decodeDepth(b.subarray(count * 6), start);
       loaded.add(s);
+      buffered();
     })
     .catch((err) => {
       chunks.delete(s);
@@ -229,73 +305,221 @@ function chunk(s) {
   chunks.set(s, work);
   return work;
 }
+function buffered() {
+  let s = Math.floor(Math.max(frame, 0) / chunkSize);
+  while (loaded.has(s)) s++;
+  $('#line em').style.width = Math.min(100, ((s * chunkSize) / 2778) * 100) + '%';
+}
 async function detail() {
-  const more = await unpack('detail');
-  const all = new Uint8Array(cloud.length + more.length);
-  all.set(cloud);
-  all.set(more, cloud.length);
-  cloud = all;
-  gl.bindBuffer(gl.ARRAY_BUFFER, pbuf);
-  gl.bufferData(gl.ARRAY_BUFFER, cloud, gl.STATIC_DRAW);
-  force = true;
+  const full = new Uint8Array(9219260);
+  let size = 0;
+  for (let i = 0; i < 6; i++) {
+    while (wantPlay && !fault) {
+      const s = Math.floor(frame / chunkSize),
+        margin = compact ? 2 : 1;
+      if (waiting < 0 && (!compact || loaded.has(Math.min(chunkCount - 1, s + (i ? margin : 1))))) break;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    if (fault) return;
+    const block = await unpack('cloud-' + i, 'low');
+    full.set(block, size);
+    size += block.length;
+    cloud = full.subarray(0, size);
+    gl.bindBuffer(gl.ARRAY_BUFFER, pbuf);
+    if (!i) gl.bufferData(gl.ARRAY_BUFFER, full.length, gl.STATIC_DRAW);
+    gl.bufferSubData(gl.ARRAY_BUFFER, size - block.length, block);
+    force = true;
+  }
+}
+// Two-second byte ranges limit read-ahead on slow connections. The same
+// fragmented MP4 remains playable natively if byte ranges or MSE fail.
+const offsets = [
+  778, 190751, 345494, 508608, 717504, 909411, 1105967, 1300600, 1484407, 1664851, 1832715, 1963522, 2088345,
+  2216369, 2412217, 2629404, 2813646, 3003870, 3194360, 3375895, 3554506, 3716165, 3906581, 4111741, 4300091,
+  4487727, 4663443, 4830901, 4954388, 5125126, 5253587, 5446113, 5616783, 5832202, 6014904, 6199891, 6355930,
+  6555047, 6739408, 6888923, 7001301, 7194270, 7397607, 7589441, 7780234, 7964703, 8119610, 8157796,
+];
+const mime = 'video/mp4; codecs="avc1.64001e"';
+let stream = null,
+  switchedToNative = false;
+function attachStream() {
+  const media = new MediaSource();
+  const controller = new AbortController();
+  const url = URL.createObjectURL(media);
+  const work = new Map();
+  let chain = Promise.resolve();
+  let buffer;
+  const open = new Promise((resolve, reject) => {
+    media.addEventListener(
+      'sourceopen',
+      () => {
+        if (buffer) return;
+        try {
+          buffer = media.addSourceBuffer(mime);
+          resolve();
+        } catch (e) {
+          reject(e);
+        }
+      },
+      { once: true },
+    );
+  });
+  const stop = () => {
+    controller.abort();
+    URL.revokeObjectURL(url);
+  };
+  function ensure(s) {
+    if (work.has(s) || s >= chunkCount) return work.get(s);
+    const signal = controller.signal;
+    const low = s === 0 ? 0 : offsets[s],
+      high = offsets[s + 1] - 1;
+    const timeout = AbortSignal.timeout?.(20000);
+    const request = fetch('capture/compact.mp4', {
+      headers: { Range: 'bytes=' + low + '-' + high },
+      priority: 'high',
+      signal: timeout && AbortSignal.any ? AbortSignal.any([signal, timeout]) : signal,
+    }).then(async (r) => {
+      if (r.status !== 206) throw Error('Native playback required');
+      const buf = await r.arrayBuffer();
+      if (buf.byteLength !== high - low + 1) throw Error('Incomplete range');
+      return buf;
+    });
+    request.catch(() => {});
+    chain = chain
+      .then(async () => {
+        const [data] = await Promise.all([request, open]);
+        if (signal.aborted) return;
+        await new Promise((resolve, reject) => {
+          buffer.addEventListener('updateend', resolve, { once: true });
+          buffer.addEventListener('error', reject, { once: true });
+          buffer.appendBuffer(data);
+        });
+        if (!s && media.readyState === 'open') media.duration = 92.60044;
+      })
+      .catch(() => {
+        if (!signal.aborted) fallbackMedia();
+      });
+    work.set(s, chain);
+    return chain;
+  }
+  video.src = url;
+  stream = { ensure, stop };
+  ensure(0);
+}
+function fallbackMedia() {
+  if (!stream || fault) return;
+  switchedToNative = true;
+  const k = asked >= 0 ? asked : frame;
+  if (ready && !softStart && !switching) {
+    switching = true;
+    video.addEventListener(
+      'loadedmetadata',
+      () => {
+        switching = false;
+        jump(k, wantPlay);
+      },
+      { once: true },
+    );
+  }
+  source();
+}
+function source() {
+  stream?.stop();
+  stream = null;
+  lastPrefetch = -1;
+  const name = compact ? 'compact' : 'headset';
+  $('#quality span').textContent = compact ? lang.lowQuality : lang.fullQuality;
+  $('#quality').setAttribute('aria-pressed', String(!compact));
+  if (compact && !switchedToNative && window.MediaSource?.isTypeSupported(mime)) {
+    attachStream();
+  } else {
+    video.src = 'capture/' + name + '.mp4';
+    video.load();
+  }
+}
+
+let switching = false;
+function changeQuality() {
+  if (!ready || switching || fault || softStart) return;
+  switching = true;
+  const prev = asked >= 0 ? asked : frame,
+    playing = wantPlay;
+  video.pause();
+  compact = !compact;
+  video.addEventListener(
+    'loadedmetadata',
+    () => {
+      switching = false;
+      jump(prev, playing);
+    },
+    { once: true },
+  );
+  source();
 }
 async function init() {
   if (!gl || !window.DecompressionStream || !video.canPlayType('video/mp4')) throw Error('support');
   video.muted = true;
   video.playsInline = true;
   const offer = setTimeout(() => {
-    if (video.readyState < 2 && !fault) $('#start').hidden = false;
+    if (video.readyState < 2 && !fault) {
+      $('#start').hidden = false;
+      loading.hidden = false;
+    }
   }, 6000);
-  $('#start').onclick = () => {
+  $('#start').onclick = () =>
     video
       .play()
       .then(() => {
-        if (!ready) {
+        if (!wantPlay) {
           video.pause();
-          video.currentTime = 0;
         }
       })
       .catch(fail);
-  };
   const movie = new Promise((ok, no) => {
     video.onloadeddata = ok;
-    video.onerror = () => no(Error('Video unavailable'));
+    video.onerror = () => (stream ? fallbackMedia() : no(Error('Video unavailable')));
   });
-  video.src = 'capture/headset.mp4';
-  video.load();
   poses = new Int16Array(nFrames * 4668);
   depth = new Uint8Array(nFrames * 192 * 144);
-  let done = 0;
-  const progress = () => ($('#meter i').style.width = ++done * 25 + '%');
-  await Promise.all(
-    [
-      movie,
-      chunk(0),
-      unpack('track').then((b) => (track = JSON.parse(new TextDecoder().decode(b)))),
-      unpack('room').then((b) => (cloud = b)),
-    ].map((p) => p.then(progress)),
-  );
-  clearTimeout(offer);
-  $('#start').hidden = true;
-  video.onerror = () => fail(Error('Video unavailable'));
+  const start = unpack('start', 'high').then(bootstrap);
+  source();
+  const first = chunk(0, 'high');
+  first.catch(() => {});
+  movie.catch(() => {});
+  await Promise.all([start, Promise.any([initial.decode(), movie])]);
+  movie
+    .then(() => {
+      clearTimeout(offer);
+      $('#start').hidden = true;
+    })
+    .catch(fail);
+  video.onerror = () => (stream ? fallbackMedia() : fail(Error('Video unavailable')));
   setup();
   controls();
   resize();
   ready = true;
   draw(0);
+  $('#cover').hidden = true;
+  $('#inset img').hidden = true;
   loading.hidden = true;
+  performance.mark('interactive');
   if ('requestVideoFrameCallback' in video) {
     const step = (now, m) => {
-      if (!video.seeking && asked < 0) present = nearest(m.mediaTime);
+      if (!switching && !video.seeking && asked < 0) present = nearest(m.mediaTime);
       video.requestVideoFrameCallback(step);
     };
     video.requestVideoFrameCallback(step);
   }
+  $('#quality').onclick = changeQuality;
   requestAnimationFrame(tick);
-  prefetch(0);
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !$('#info').open) setPlaying(true);
+  await Promise.all([first, movie]);
+  softStart = false;
+  force = true;
+  if (asked < 0 && frame === 0) prefetch(0);
   detail().catch((err) => console.warn('Scene detail unavailable', err));
-  if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !$('#info').open) resume();
 }
+
 function program(vertex, fragment) {
   let pr = gl.createProgram();
   for (let [type, source] of [
@@ -358,6 +582,7 @@ function setup() {
   pointProg = program(
     projection +
       `
+ uniform float coverage;
  layout(location=0)in vec3 xyz;layout(location=1)in vec4 rgb;
  out vec4 tint;
  void main(){
@@ -369,7 +594,7 @@ function setup() {
  float gray=dot(col,vec3(.25,.65,.1));
  col=mix(vec3(gray),col,.73)*.82+vec3(.024,.024,.026);
  tint=vec4(mix(vec3(.062,.062,.066),col,fade*.94),1.);
- gl_Position=clip;gl_PointSize=clamp(pixels*(rgb.w*.0255)*1.38/z,1.,21.);
+ gl_Position=clip;gl_PointSize=clamp(pixels*(rgb.w*.0255)*1.38*coverage/z,1.,23.);
  }`,
     circle,
   );
@@ -481,7 +706,7 @@ function camera(k) {
     rt = unit(cross(fw, [0, 1, 0])),
     up = cross(rt, fw);
   const aspect = sceneBox[2] / sceneBox[3],
-    f = 2.3 * Math.min(1, aspect / 0.98);
+    f = (look.mode === 'follow' ? 2.54 : 2.3) * Math.min(1, aspect / 0.98);
   return { eye, fw, rt, up, a, d, lens: [f / aspect, f], pixels: f * sceneBox[3] * 0.5 };
 }
 function use(shader, inset = false) {
@@ -660,14 +885,22 @@ function draw(k) {
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   if (k !== lastTex || force) {
     gl.activeTexture(gl.TEXTURE0);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      k === 0 && video.readyState < 2 ? initial : video,
+    );
     gl.activeTexture(gl.TEXTURE1);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 192, 144, gl.RED, gl.UNSIGNED_BYTE, depth, k * 192 * 144);
     lastTex = k;
   }
   gl.viewport(...sceneBox);
   if (look.env) {
-    use(pointProg);
+    const pointUniform = use(pointProg);
+    gl.uniform1f(pointUniform('coverage'), Math.min(2.05, (9219260 / cloud.length) ** 0.3));
     attr(0, pbuf, 3, 10, 0, gl.SHORT);
     attr(1, pbuf, 4, 10, 6, gl.UNSIGNED_BYTE, true);
     gl.drawArrays(gl.POINTS, 0, cloud.length / 10);
@@ -777,7 +1010,14 @@ let wantPlay = false,
 function prefetch(s) {
   if (s === lastPrefetch) return;
   lastPrefetch = s;
-  for (let next = s + 1; next <= s + 2 && next < chunkCount; next++) chunk(next).catch(() => {}); // On-demand playback will retry a failed prefetch.
+  buffered();
+  const ahead = compact ? 4 : 3;
+  (async () => {
+    for (let next = s + 1; next <= s + ahead && next < chunkCount; next++) {
+      if (s !== lastPrefetch) return;
+      await Promise.all([chunk(next, next === s + 1 ? 'high' : 'auto'), stream?.ensure(next)]);
+    }
+  })().catch(() => {});
 }
 function setPlaying(play) {
   wantPlay = play;
@@ -787,18 +1027,40 @@ function setPlaying(play) {
 function resume() {
   setPlaying(true);
   if (asked >= 0 || video.seeking || waiting >= 0) return;
+  if (softStart || switching) return;
   video.play().catch((err) => {
     if (err.name !== 'AbortError') setPlaying(false);
   });
 }
 function tick(now) {
   if (fault) return;
+  if (switching) {
+    loading.hidden = false;
+    loading.className = 'compact';
+    message = 'buffer';
+    $('#msg').textContent = lang[message];
+    requestAnimationFrame(tick);
+    return;
+  }
   const k = asked >= 0 ? asked : present >= 0 ? present : nearest(video.currentTime);
   const s = Math.floor(k / chunkSize);
+  if (softStart && k === 0 && !video.seeking) {
+    if (!wantPlay && $('#start').hidden) loading.hidden = true;
+    if (force) draw(0);
+    if (wantPlay && now > 950) {
+      loading.hidden = false;
+      loading.className = 'compact';
+      message = 'buffer';
+      $('#msg').textContent = lang[message];
+    }
+    requestAnimationFrame(tick);
+    return;
+  }
   if (!loaded.has(s) || video.seeking || video.readyState < 2) {
     if (waiting < 0) waitingSince = now;
     if (waiting !== s) {
       waiting = s;
+      stream?.ensure(s);
       if (!loaded.has(s)) {
         video.pause();
         chunk(s).catch((err) => {
@@ -813,7 +1075,7 @@ function tick(now) {
       loading.hidden = false;
     }
   } else {
-    if (waiting >= 0) {
+    if (waiting >= 0 || !loading.hidden) {
       waiting = -1;
       loading.hidden = true;
     }
@@ -823,16 +1085,21 @@ function tick(now) {
       present = k;
       asked = -1;
     }
-    if (wantPlay && video.paused && !video.ended) resume();
+    if (k === 2777 && video.currentTime >= 92.566 && stream && wantPlay) {
+      video.pause();
+      setPlaying(false);
+    } else if (wantPlay && video.paused && !video.ended) resume();
   }
   requestAnimationFrame(tick);
 }
 function jump(i, play = false) {
+  if (switching) return;
   i = clamp(i, 0, 2777);
   video.pause();
   setPlaying(play);
   present = -1;
   asked = i;
+  stream?.ensure(Math.floor(i / chunkSize));
   video.currentTime = (track.t[i] + 2500) * 1e-6;
   force = true;
   $('#seek').value = i;
@@ -887,9 +1154,22 @@ function controls() {
   seek.onpointerdown = () => {
     wasPlaying = wantPlay;
   };
-  seek.oninput = () => jump(+seek.value);
+  let seekTimer;
+  seek.oninput = () => {
+    const target = +seek.value;
+    clearTimeout(seekTimer);
+    if (loaded.has(Math.floor(target / chunkSize))) jump(target);
+    else {
+      video.pause();
+      setPlaying(false);
+      $('#line i').style.width = $('#line b').style.left = (target / 2777) * 100 + '%';
+      $('#now').textContent = format(track.t[target]);
+      seekTimer = setTimeout(() => jump(target), 100);
+    }
+  };
   seek.onchange = () => {
-    if (wasPlaying) resume();
+    clearTimeout(seekTimer);
+    jump(+seek.value, wasPlaying);
     wasPlaying = false;
   };
   seek.onpointercancel = () => {
@@ -907,22 +1187,19 @@ function controls() {
   $('#speed').onclick = () => {
     let rates = [1, 1.5, 2, 0.25, 0.5, 0.75];
     video.playbackRate = rates[(rates.indexOf(video.playbackRate) + 1) % rates.length];
+    video.defaultPlaybackRate = video.playbackRate;
     $('#speed').textContent = video.playbackRate + '×';
   };
-  for (const [start] of events) {
-    const b = document.createElement('button');
-    b.className = 'moment';
-    b.innerHTML =
-      '<time>' +
-      format(track.t[start]).slice(0, 5) +
-      '</time><span></span>' +
-      icon('<path d="m9 6 6 6-6 6"/>');
+  $('#dismiss').onclick = () => highlights(false);
+  for (const [i, [start]] of events.entries()) {
+    const b = $$('.moment')[i];
+    b.querySelector('time').textContent = format(track.t[start]).slice(0, 5);
     b.onclick = () => {
       highlights(false);
       mode('follow');
       jump(start, true);
     };
-    $('#list').appendChild(b);
+
     const bar = document.createElement('span');
     bar.style.left = (start / 2777) * 100 + '%';
     $('#line').prepend(bar);
