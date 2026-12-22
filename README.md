@@ -25,6 +25,10 @@ A still preview appears first. The interactive scene starts with nearby points, 
 
 **Full** uses the original 768 × 576 replay video. **Lite** uses a 512 × 384 copy for slower connections. Both use identical frame timestamps, hand meshes, camera poses and depth data. To set the initial video quality, open the [full recording](https://depthcore-intelligence.github.io/depthcore-ego/demo-realcap/?quality=source) or [lightweight recording](https://depthcore-intelligence.github.io/depthcore-ego/demo-realcap/?quality=compact).
 
+## Updating the player
+
+Edit the layout in `src/viewer.template.html` and the styles or scripts in `demo-realcap/viewer.css` and `demo-realcap/viewer.js`. Run `node src/build.mjs` from the repository root to refresh `demo-realcap/index.html`. The generated document embeds the initial preview and player code to avoid additional round trips before the viewer opens. The build uses only Node.js built-ins.
+
 ## Running locally
 
 Serve the repository with `python3 -m http.server 8000 --bind 127.0.0.1` and open [the demo](http://127.0.0.1:8000/demo-realcap/). Use a browser with WebGL 2, H.264 video and DecompressionStream. The lightweight video uses byte ranges when supported and falls back to native MP4 playback.

@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>DepthCore Ego · Real Capture · 3D Hand Replay</title>
+    <meta
+      name="description"
+      content="Explore both hands and the headset trajectory in a 3D reconstruction of a real workspace. Rotate the view, follow both hands, or step through the original capture."
+    />
+    <meta name="theme-color" content="#080808" />
+    <link rel="canonical" href="https://depthcore-intelligence.github.io/depthcore-ego/demo-realcap/" />
+    <link rel="icon" type="image/png" href="assets/favicon.png" />
+    <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+    <link rel="apple-touch-icon" href="assets/touch.png" />
+    <meta property="og:title" content="DepthCore Ego · Real Capture" />
+    <meta property="og:description" content="Explore a real-world 3D hand reconstruction, frame by frame." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://depthcore-intelligence.github.io/depthcore-ego/demo-realcap/" />
+    <meta
+      property="og:image"
+      content="https://depthcore-intelligence.github.io/depthcore-ego/demo-realcap/assets/share.jpg"
+    />
+    <link rel="preload" href="assets/initial.webp" as="image" />
+    <link rel="preload" href="capture/stream/start.bin" as="fetch" crossorigin fetchpriority="high" />
+    <link rel="preload" href="assets/geist.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- CSS -->
+  </head>
+  <body>
+    <div id="app">
+      <header>
+        <h1>
+          <picture
+            ><source media="(max-width:480px)" srcset="assets/owl.svg" />
+            <img src="assets/depthcore-dark.svg" width="888" height="184" alt="DepthCore" /></picture
+          ><span>Ego</span>
+        </h1>
+        <nav class="modes" data-label="views">
+          <button class="sel" data-view="follow" aria-pressed="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M8 3H3v5m18 0V3h-5M3 16v5h5m8 0h5v-5" />
+              <circle cx="12" cy="12" r="3.8" /></svg
+            ><span data-i="follow">Follow hands</span>
+          </button>
+          <button data-view="fixed" aria-pressed="false">
+            <svg viewBox="0 0 24 24">
+              <rect x="2" y="6" width="13" height="12" rx="2" />
+              <path d="m16 10 6-3v10l-6-3" /></svg
+            ><span data-i="fixed">Fixed view</span>
+          </button>
+          <button data-view="all" aria-pressed="false">
+            <svg viewBox="0 0 24 24">
+              <path d="M12 2 22 7.5V17L12 22 2 17V7.5ZM2 7.5l10 5 10-5M12 12.5V22" /></svg
+            ><span data-i="all">Overview</span>
+          </button>
+        </nav>
+        <div class="tools">
+          <button id="about" data-label="about" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9.2" />
+              <path d="M12 11v6M12 7.2v.2" /></svg
+            ><span data-i="about">About</span>
+          </button>
+          <div class="language" role="group" aria-label="Language">
+            <button id="zh" lang="zh-CN" aria-pressed="false" aria-label="中文">ZH</button
+            ><span aria-hidden="true">/</span
+            ><button id="en" lang="en" aria-pressed="true" aria-label="English">EN</button>
+          </div>
+        </div>
+      </header>
+      <main>
+        <canvas id="gl" data-label="canvas"></canvas>
+        <div id="space">
+          <div id="pin0" class="pin"><i></i><b></b></div>
+          <div id="pin1" class="pin r"><i></i><b></b></div>
+          <img
+            id="cover"
+            src="assets/cover.webp"
+            alt=""
+            fetchpriority="high"
+            onload="performance.mark('preview')"
+          />
+          <div class="top">
+            <button id="reset" data-label="reset">
+              <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.3 7M3 4v7h7" /></svg
+              ><span data-i="reset">Reset view</span>
+            </button>
+          </div>
+          <div class="bottom">
+            <div class="layers">
+              <button id="env" aria-pressed="true">
+                <svg viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5" /></svg
+                ><span data-i="scene">Scene</span>
+              </button>
+              <button id="volume" aria-pressed="true">
+                <svg viewBox="0 0 24 24"><path d="M3 6h13v12H3zM16 10l6-3v10l-6-3" /></svg
+                ><span data-i="frustum">Camera</span>
+              </button>
+              <button id="path" aria-pressed="true">
+                <svg viewBox="0 0 24 24">
+                  <circle cx="4.5" cy="17.5" r="2.5" />
+                  <circle cx="19.5" cy="6.5" r="2.5" />
+                  <path d="M7 17.5h9.5a3 3 0 0 0 0-6h-9a2.5 2.5 0 0 1 0-5H17" /></svg
+                ><span data-i="paths">Wrist trails</span>
+              </button>
+            </div>
+            <div class="hint" data-i="hint">Drag to orbit · Scroll to zoom · Right-drag to pan</div>
+          </div>
+        </div>
+        <aside>
+          <div class="row headset">
+            <h2 data-i="headset">Headset view</h2>
+            <button id="quality" data-label="quality" aria-pressed="true">
+              <span>Full</span><svg viewBox="0 0 24 24"><path d="M4 20v-3M9 20v-7M14 20V9M19 20V4" /></svg>
+            </button>
+          </div>
+          <div id="inset"><img src="assets/headset.webp" alt="" fetchpriority="high" /></div>
+          <div class="status">
+            <div><b data-i="left">Left hand</b><span id="left">In view</span></div>
+            <div><b data-i="right">Right hand</b><span id="right">In view</span></div>
+          </div>
+          <section id="events">
+            <div class="row">
+              <h2 data-i="chapters">Highlights</h2>
+              <button id="dismiss" data-label="close">
+                <svg viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18" /></svg>
+              </button>
+            </div>
+            <div id="list">
+              <button class="moment" data-index="0">
+                <img src="assets/clip-0.webp" width="56" height="42" alt="" fetchpriority="low" /><span
+                  >Open the drawer</span
+                ><time>00:07</time><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg></button
+              ><button class="moment" data-index="1">
+                <img src="assets/clip-1.webp" width="56" height="42" alt="" fetchpriority="low" /><span
+                  >Lift the tripod</span
+                ><time>00:33</time><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg></button
+              ><button class="moment" data-index="2">
+                <img src="assets/clip-2.webp" width="56" height="42" alt="" fetchpriority="low" /><span
+                  >Reach behind the monitor</span
+                ><time>00:59</time><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg></button
+              ><button class="moment" data-index="3">
+                <img src="assets/clip-3.webp" width="56" height="42" alt="" fetchpriority="low" /><span
+                  >Twist the bottle cap</span
+                ><time>01:23</time><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg></button
+              ><button class="moment" data-index="4">
+                <img src="assets/clip-4.webp" width="56" height="42" alt="" fetchpriority="low" /><span
+                  >Keep a hand on the mouse</span
+                ><time>01:29</time><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></svg>
+              </button>
+            </div>
+            <div id="note"><i></i><span data-i="note">Pale meshes indicate estimated poses.</span></div>
+          </section>
+        </aside>
+        <div id="loading" role="status" aria-live="polite">
+          <div>
+            <div id="meter"></div>
+            <p id="msg">Loading capture…</p>
+            <button hidden id="start" data-i="start">Load video</button
+            ><button hidden id="retry" data-i="retry">Retry</button>
+          </div>
+        </div>
+        <noscript>Enable JavaScript to view this 3D capture.</noscript>
+      </main>
+      <footer>
+        <div class="controls">
+          <button id="prev" data-label="prev">
+            <svg viewBox="0 0 24 24"><path d="M5 5v14m14-14L8 12l11 7Z" /></svg>
+          </button>
+          <button id="play" data-label="toggle">
+            <svg viewBox="0 0 24 24"><path d="M7 4 20 12 7 20Z" /></svg>
+          </button>
+          <button id="next" data-label="next">
+            <svg viewBox="0 0 24 24"><path d="M19 5v14M5 5l11 7-11 7Z" /></svg>
+          </button>
+          <div class="time"><span id="now">00:00.000</span><span>/</span><span>01:32.600</span></div>
+          <div id="scrub">
+            <div id="line"><em></em><i></i><b></b></div>
+            <input type="range" id="seek" min="0" max="2777" value="0" step="1" data-label="seek" /><output
+              id="tip"
+            ></output>
+          </div>
+
+          <button id="jump" data-label="chapters" aria-expanded="false">
+            <svg viewBox="0 0 24 24"><path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11" /></svg
+            ><span data-i="chapters">Highlights</span>
+          </button>
+          <button id="speed" data-label="speed">1×</button>
+          <span id="frames">0001 / 2778</span>
+          <button id="full" data-label="fs">
+            <svg viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5" /></svg>
+          </button>
+        </div>
+      </footer>
+    </div>
+    <dialog id="info">
+      <form method="dialog">
+        <button data-label="close" autofocus>
+          <svg viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18" /></svg>
+        </button>
+      </form>
+      <div class="tag"><i></i>DEPTHCORE EGO</div>
+      <h2 data-i="title">3D hand replay</h2>
+      <p data-i="intro"></p>
+      <p data-i="method"></p>
+      <p data-i="keys"></p>
+      <div class="meta">
+        EGO-2 &nbsp; / &nbsp; 2,778 <span data-i="frames">frames</span> &nbsp; / &nbsp; 30 FPS
+      </div>
+    </dialog>
+    <video muted playsinline preload="auto" id="rgb" aria-hidden="true" tabindex="-1"></video>
+    <!-- JS -->
+  </body>
+</html>
